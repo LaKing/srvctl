@@ -467,7 +467,7 @@ function get_frontend_port(n, ssl) {
 
         // codepad reserved ports
         if (is_codepad_port(n)) {
-            if (!codepad_port_allowed(c, n)) return;
+            if (!codepad_port_allowed(web_ve(c), n)) return;
         }
 
         str += acl("port" + n, c, n);
@@ -479,7 +479,7 @@ function get_frontend_port(n, ssl) {
 
         // codepad reserved ports
         if (is_codepad_port(n)) {
-            if (!codepad_port_allowed(c, n)) return;
+            if (!codepad_port_allowed(web_ve(c), n)) return;
         }
 
         str += subacl("port" + n, c, n);
@@ -495,11 +495,13 @@ function get_frontend_port(n, ssl) {
     return str;
 }
 
-// web_ve (set-ve-web-ve): another container serves this VE's http/https. The
-// backend keeps this VE's name, so its ACLs, redirects and basic auth stay its
-// own; only the server line points at the target's name (via /etc/hosts) and
-// ports. The target's web server must have a virtual host for this VE's names.
-// An unknown target falls back to the VE itself. Other ports are not followed.
+// web_ve (set-ve-web-ve): another container serves this VE's web and other
+// proxied ports (80, 443, 8080, 8443, codepad 9000-9002, 9200). The backend
+// keeps this VE's name, so its ACLs, redirects and basic auth stay its own;
+// only the server line points at the target's name (via /etc/hosts) and ports,
+// and codepad port eligibility is checked on the target. The target's web
+// server must have a virtual host for this VE's names. An unknown target falls
+// back to the VE itself.
 function web_ve(c) {
     var t = containers[c].web_ve;
     return t !== undefined && containers[t] !== undefined ? t : c;
@@ -551,14 +553,14 @@ function get_backends_for_port(n, ssl) {
 
         // codepad reserved ports
         if (is_codepad_port(n)) {
-            if (!codepad_port_allowed(c, n)) return;
+            if (!codepad_port_allowed(web_ve(c), n)) return;
         }
 
         str += br + "backend port" + n + ":" + c;
         // for https only
         //str += br + '    redirect scheme https if !{ ssl_fc }';
         str += basicauth_rule(c, n);
-        str += br + "    server port" + n + ":" + c + " " + c + ":" + n;
+        str += br + "    server port" + n + ":" + c + " " + web_ve(c) + ":" + n;
         if (ssl)
             if (is_codepad_port(n)) str += " ssl verify none";
             else str += " ssl verify none alpn h2,http/1.1";

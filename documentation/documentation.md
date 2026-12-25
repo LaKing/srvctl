@@ -1041,7 +1041,7 @@ Each container record (`$SC_DATASTORE_DIR/containers/<name>.json`) has:
 | `spf_record` | Replaces the generated SPF TXT verbatim; `put` cannot store it, since the value contains spaces |
 | `is_mail` | Whether this is a mail container |
 | `mail_ve` | Container that handles this container's mail: the host `/etc/hosts` points `mail.<name>` (and `mail.<alias>`) at its IP, so the host postfix MX delivery and the perdition map reach it. Set with `set-ve-mail-ve VE MAILVE` (clear with `off`), which also makes the target's postfix take the domains as its own (see *Mail of one container handled by another*). An unknown target leaves a `## [mail_ve …]` comment and keeps the own IP. A domain-only record is never accepted as a target, and `off` is refused on a domain-only record (it has no container to take the mail back). |
-| `web_ve` | Container that serves this container's web: HAProxy sends the `http:<name>` / `https:<name>` backends (so every name, alias and subdomain) to its name and ports, Host header unchanged. Set with `set-ve-web-ve VE WEBVE` (clear with `off`). Redirects, basic auth and certificates stay the container's; other proxied ports do not follow. An unknown target falls back to the container itself. A domain-only record is never accepted as a target, and `off` is refused on a domain-only record |
+| `web_ve` | Container that serves this container's web: HAProxy sends the `http:<name>`, `https:<name>` and `port<N>:<name>` backends (8080, 8443, codepad 9000-9002, 9200 — every name, alias and subdomain) to its name and ports, Host header unchanged, with codepad port eligibility checked against the target. Set with `set-ve-web-ve VE WEBVE` (clear with `off`). Redirects, basic auth and certificates stay the container's. An unknown target falls back to the container itself. A domain-only record is never accepted as a target, and `off` is refused on a domain-only record |
 | `dns` | DNS scan results per domain |
 | `domain_only` | `true` on a **domain-only record**: the container's files were deleted with `retire-ve` (see *Retirement*), the record stays so the domain keeps its DNS zone, its `web_ve` and `mail_ve` routing, relaydomains, certificate and DKIM signing. Only the boolean `true` counts. Regenerate never creates, configures or starts anything for it; `get container C domain_only` prints `true`/`false` |
 
@@ -1809,7 +1809,7 @@ retries. No syntax check runs before a reload (`FIXME(v4)` in
 | `http-redirect VE [none\|https\|URL]` | Set or clear the container's HTTP redirect. No argument or `none` removes the key; an absent key means the default 301 http→https, `https` is a protocol flip, anything else is used verbatim as `redirect prefix <value>` |
 | `https-redirect VE [none\|http\|URL]` | Set or clear the container's HTTPS redirect. No argument, `none`, or an absent key serves https directly; `http` is a protocol flip, anything else is used verbatim |
 | `set-ve-redirect VE [URL [temporary]\|off]` | Send every http and https request of VE and www.VE to exactly URL (`redirect location`, path not appended), 301 or with `temporary` 302; `/.well-known` stays with the VE. Stored in the container fields `redirect` and `redirect_code`, rendered by `siteredirect.js` ahead of every other redirect of those names. The URL is checked to be one haproxy word (no spaces, quotes or `#`). Owner, reseller or root. Unlike `http-redirect`/`https-redirect`, which keep `redirect prefix` and 301 for host moves |
-| `set-ve-web-ve VE [WEBVE\|off]` | Root only. Hand the http/https traffic of VE (all its names) to the container WEBVE, which needs a virtual host for them; stored in `web_ve`, then HAProxy is regenerated. `off` / `none` gives it back, no WEBVE shows the setting. A WEBVE that itself has `web_ve` is refused, since `haproxy.js` follows one step |
+| `set-ve-web-ve VE [WEBVE\|off]` | Root only. Hand the http/https and proxied port traffic (8080, 8443, codepad 9000-9002, 9200) of VE (all its names) to the container WEBVE, which needs a virtual host for them; stored in `web_ve`, then HAProxy is regenerated. `off` / `none` gives it back, no WEBVE shows the setting. A WEBVE that itself has `web_ve` is refused, since `haproxy.js` follows one step |
 
 Both are `hs_only`, store the value under the container's `http-redirect` /
 `https-redirect` datastore key (owner and reseller callers are escalated via
@@ -2019,7 +2019,7 @@ The `postfix` module manages SMTP on both hosts and containers.
 - Maildir format for local delivery (`home_mailbox = Maildir/`).
 - No virus scanning or DKIM (handled by the host).
 - SASL enabled, no anonymous auth (`smtpd_sasl_security_options = noanonymous`).
-- TLS from `/etc/pki/tls/certs/postfix.pem` and `/etc/pki/tls/private/postfix.key` inside the container.
+- TLS from `/etc/pki/tls/certs/postfix.pem` and `/etc/pki/tls/private/postfix.key` inside the container, filled with the container's own certificate at `regenerate` (see [Container mail certificates](#container-mail-certificates-mailcertjs)).
 
 **Functions (`libs/postfixlib.sh`, `libs/systemdlib.sh`):**
 - `regenerate_etc_postfix_relaydomains()` — rewrites `/etc/postfix/relaydomains` from `get cluster postfix_relaydomains` (one `<domain>\tOK` line per host, container — `mail.` prefix stripped — and alias) and postmaps it. No-op when `/etc/postfix` is absent.
@@ -2029,7 +2029,7 @@ The `postfix` module manages SMTP on both hosts and containers.
 
 **Installation (`hooks/update-install-host.sh`):** installs spamassassin, postfix and amavisd-new, deploys the TLS host certificate into `/etc/postfix`, renders main.cf/master.cf from `conf/`, enables the three services, and rebuilds `/etc/aliases` from the static template — overwriting any locally added alias.
 
-**Regenerate (`hooks/regenerate.sh`):** rewrites the relay map, re-installs the host certificate so a renewed cert reaches SMTP without a full `update-install`, removes DKIM signing from the amavis reinjection (`regenerate_reinjection_milters`, see below), then does a full restart (not a reload) of `postfix.service`.
+**Regenerate (`hooks/regenerate.sh`):** rewrites the relay map, re-installs the host certificate so a renewed cert reaches SMTP without a full `update-install`, delivers each running container's own certificate to its postfix and dovecot (see [Container mail certificates](#container-mail-certificates-mailcertjs)), removes DKIM signing from the amavis reinjection (`regenerate_reinjection_milters`, see below), then does a full restart (not a reload) of `postfix.service`.
 
 **Firewall (`hooks/firewalld.sh`):** the stock firewalld service `smtp` (25/tcp). The global firewalld hook still opens `smtps` (465) on every host (see the firewalld module); with no listener it is refused.
 
@@ -2045,6 +2045,17 @@ No SPF or DMARC check runs on the gateway, and its `Authentication-Results` fiel
 - Host: `cluster_etc_hosts` points `mail.VE` (and `mail.<alias>`) at MAILVE, so the host postfix MX delivery (`smtp_host_lookup = native`) and the perdition map reach it.
 - MAILVE: `regenerate_mail_ves` (`libs/mailvelib.sh`, from the postfix `regenerate` hook and the command) writes a srvctl-owned map into its `/etc/postfix`, `srvctl-mail-ve-domains` (`<domain> OK`), from `get cluster mail_ve_map`, appends a `hash:` reference to `mydestination` once, then postmaps and reloads inside the running container. MAILVE takes the domains as its own, so addresses are not rewritten: `info@VE` is delivered as `info@VE` (envelope and `Delivered-To`), and MAILVE's users and `/etc/aliases` decide by the local part. Unknown local parts are rejected at SMTP time (`local_recipient_maps`). Unchanged map does nothing; a stopped target is skipped and retried at the next regenerate; a former target gets an empty map; one failing target is reported without stopping the regenerate.
 - Order: the command configures MAILVE first and switches `/etc/hosts` only after that, and undoes the datastore write if MAILVE could not be configured. A raw `put container VE mail_ve` regenerates the other way round (containers hook before postfix), leaving a short window in which MAILVE relays the mail back to the host.
+
+### Container mail certificates (`mailcert.js`)
+
+Every `sc regenerate` gives each running container its own certificate for postfix and dovecot (`modules/postfix/mailcert.js`, one Node pass from the postfix `regenerate` hook, after haproxy's `regenerate_certificates` has refreshed the datastore certificates). On by default; nothing to configure.
+
+- **Which certificate.** `$SC_DATASTORE_DIR/cert/wildcard/<C>.pem` or `$SC_DATASTORE_DIR/cert/<C>.pem` (the one that expires later when both qualify), and only if it is valid now, not self-signed, comes with the certificate that issued its leaf, holds the leaf's private key, and every SAN is a DNS name equal to the container name or below it, at least one equal to it. A SAN that covers another container (dotless names count as `<name>.$SC_COMPANY_DOMAIN`) or a datastore host refuses the whole certificate: `*.d250.hu` never reaches `foo.d250.hu`, and `m1r0.de` does not get `*.m1r0.de` while `mail.m1r0.de` exists. A refusal is printed with its reason; the container keeps what it has.
+- **Where.** postfix: `/etc/pki/tls/private/postfix.key` (0600) and `/etc/pki/tls/certs/postfix.pem` (leaf and chain). Where dovecot is installed (`/etc/dovecot` and the `/etc/pki/dovecot` tree exist): `/etc/pki/dovecot/private/dovecot.pem` and `/etc/pki/dovecot/certs/dovecot.pem`. Only these default paths; a custom path in `main.cf` / `10-ssl.conf` is not followed. Files are written through `pkilib.js`'s no-follow walk; no directory is created in the rootfs (a missing tree means skip), the key first, owned by the container's mapped root, and the certificate not at all if the key could not be written.
+- **When tenant files are left alone.** An existing file is replaced only when its certificate is self-signed or expired (the build-time placeholder), or when it is byte-for-byte what srvctl delivered there before — the sha256 of each delivered file is recorded first in `/var/srvctl3/mailcert/<C>.json`. A tenant's own valid certificate, or a key next to it, is never touched.
+- **Reload.** postfix / dovecot of a container are reloaded (`systemctl -M <C> try-reload-or-restart`) only when one of their files changed; a regenerate with nothing new writes nothing and reloads nothing.
+- **Skipped without error:** stopped containers, containers without postfix/dovecot, containers without an eligible certificate. Errors (e.g. a symlink or FIFO at a target) are reported and never stop `regenerate`.
+- Selftest: `bash modules/postfix/selftest/mailcert.test.sh`.
 
 ### Mail queue
 
@@ -2132,7 +2143,9 @@ Rules that keep the choice safe and stable:
 - Postfix edits happen in a fixed order: opendkim is first made quiet, then the edits are written, then postfix is restarted (a full restart, so no smtpd keeps the old macros), and only then is the target mode set. A failed restart leaves opendkim quiet and a marker (`/etc/postfix/srvctl-postfix-restart-pending`); the next regenerate restarts postfix before signing again. A postfix that is not running is not started.
 - A second regenerate with unchanged inputs changes no file and restarts nothing.
 
-Rollout: `git pull` on every host of a cluster before `sc regenerate` (the datastore folder may be shared). Check `opendkim -V | grep USE_LUA` on staging first. Operator checks on staging: container A sends `From:` B -> no `d=B` signature and a `srvctl: not signing` log line; A with its own domain -> signed; AUTH `u@A` with `From:` B -> unsigned, with A -> signed (Lua hosts); root `sendmail` with the company domain -> signed.
+**Fedora's opendkim aborts on any Lua script (`sc rebuild-opendkim`).** Fedora's `0001-support-for-lua-5.3.patch` keeps a `lua_pop(l, 1)` after `lua_setglobal(l, "odkim")` that only the old `luaL_register` branch needs. On Lua 5.4 and 5.5 this pops below the stack base, `lua_settop` tries to close stack[0] and the process aborts (SIGABRT) at config load. So in lua mode `opendkim.service` does not run and, with `milter_default_action = accept`, every message leaves unsigned. Seen on fc40 (Lua 5.4) and fc45 (Lua 5.5) since the lua mode first went live (2026-11-16). Upstream `develop` has the fix. `sc rebuild-opendkim` (root) builds opendkim from the host's own Fedora source rpm with `conf/opendkim-lua54-setglobal-pop.patch`, installs it as Release `*.srvctl1`, checks `/etc/opendkim.conf` and restarts opendkim. Build dependencies stay installed. The command does nothing while the installed build loads Lua scripts (`force` rebuilds anyway). The check (`opendkim_lua_probe`, `libs/rebuildlib.sh`) runs `opendkim -n` on a throwaway config that has a `SetupPolicyScript`. In lua mode every regenerate runs this check and logs an err while it fails. A Fedora opendkim update or a host upgrade brings back the broken build, and the command must then run again.
+
+Rollout: `git pull` on every host of a cluster before `sc regenerate` (the datastore folder may be shared). Check `opendkim -V | grep USE_LUA` on staging first, and run `sc rebuild-opendkim` where the err above appears. Operator checks on staging: container A sends `From:` B -> no `d=B` signature and a `srvctl: not signing` log line; A with its own domain -> signed; AUTH `u@A` with `From:` B -> unsigned, with A -> signed (Lua hosts); root `sendmail` with the company domain -> signed.
 
 **Residual risks (signing):**
 - Any shell user of a host can get the host's own domains signed through `sendmail` (loopback entitlement).
@@ -2493,24 +2506,36 @@ created before 9002 was added, open it in place with
 
 ### VNC Desktop
 
-The `usersonve` module includes VNC desktop creation via `vnc-desktop [DESKTOP]`:
+The `usersonve` module includes VNC desktop creation via `vnc-desktop [DESKTOP]`.
+It sets up a **passwordless** TigerVNC desktop on display `:0` (port 5900) for
+user `x`:
 
 1. Installs `tigervnc-server`.
-2. Creates user `x` for VNC access.
-3. Configures the desktop session. The default is `none` — a bare kiosk xsession
-   that just execs `/home/x/autostart.sh`. Any other argument is installed with
-   `dnf -y install "$DESKTOP"`; the `gnome` branch is unimplemented and exits 0
-   without installing anything.
-4. Sets up `xbindkeys`, binding Ctrl+Alt+Delete to `/home/x/autostart.sh` — the
-   contract `install-crossover` and `install-qlcplus` later overwrite with their
-   own application.
-5. Creates a systemd `vncserver.service` around `vncsession-start :0`, with
-   `:0=x` in `/etc/tigervnc/vncserver.users`.
+2. Creates user `x` if it does not exist.
+3. Removes leftovers of an earlier GNOME attempt (`vnc-tls-relay`,
+   `vnc-noauth-relay`, `gnome-headless-session@x`, their helpers and `x`'s
+   linger).
+4. Configures the desktop session. The default is `none`: a bare kiosk
+   xsession that just execs `/home/x/autostart.sh`. Any other argument is
+   installed with `dnf -y install "$DESKTOP"`. `gnome` (and `gnome-*`) is
+   rejected with exit 22. GNOME 50+ is Wayland-only and has no X11 session
+   TigerVNC could host.
+5. Sets up `xbindkeys`, binding Ctrl+Alt+Delete to `/home/x/autostart.sh`. This
+   is the contract that `install-crossover` and `install-qlcplus` overwrite
+   with their own application. An existing `autostart.sh` with an `exec` line
+   is kept. Otherwise a seed is written that keeps the empty session open
+   (`exec sleep infinity`). A script that just exits would end the session and
+   make `vncserver.service` restart every second.
+6. Creates, enables and starts `vncserver.service` around
+   `vncsession-start :0`, with `:0=x` in `/etc/tigervnc/vncserver.users`. It
+   then verifies with an RFB probe that port 5900 answers with security type
+   None. If not, it prints the unit's status and journal and exits 1.
 
-The session config is written with `securitytypes=none` and geometry 1920x1080,
-and the `vnc-server` firewall service is opened permanently, so the resulting
-desktop is **unauthenticated by design**. Run `ls /usr/share/xsessions` after
-installation for the session names actually available.
+The session config is written with `securitytypes=none` and geometry 1920x1080.
+The `vnc-server` firewall service is opened permanently where firewalld runs.
+The resulting desktop is therefore **unauthenticated by design**. Run
+`ls /usr/share/xsessions` after installation for the session names actually
+available.
 
 ### VNC Proxy
 

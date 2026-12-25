@@ -567,7 +567,10 @@ function opendkim_restart_postfix {
 function opendkim_report {
     local r
     case "$OPENDKIM_CASE" in
-        A) msg "opendkim: Lua signing policy: senders sign only the domains they are entitled to" ;;
+        A)
+            msg "opendkim: Lua signing policy: senders sign only the domains they are entitled to"
+            opendkim_lua_probe || err "opendkim: $(rpm -q opendkim 2> /dev/null) aborts on the Lua policy script: opendkim does not run and mail is unsigned on $HOSTNAME; run sc rebuild-opendkim"
+            ;;
         B)
             for r in "${OPENDKIM_REASONS[@]}"
             do

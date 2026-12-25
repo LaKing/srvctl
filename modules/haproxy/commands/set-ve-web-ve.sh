@@ -5,7 +5,7 @@
 ## &en HAProxy sends http/https of the VE, its www. variant, aliases and subdomains to WEBVE, Host header unchanged.
 ## &en WEBVE's web server needs a virtual host for those names; redirects, basic auth and certificates stay the VE's.
 ## &en Without WEBVE the current setting is shown. 'off' or 'none' gives the web traffic back to the VE.
-## &en Other proxied ports (codepad, 8080, 8443, 9200) and the mail stay with the VE.
+## &en All proxied ports (8080, 8443, codepad 9000-9002, 9200) follow WEBVE as well; mail stays with the VE.
 
 root_only
 
@@ -16,7 +16,8 @@ root_only
 ##   haproxy/commands/set-ve-web-ve.sh — set/clear the container field web_ve.
 ##
 ##   Consumer: web_ve() in haproxy.js, which rewrites only the server line of
-##   the http:VE and https:VE backends. A target that itself hands its web
+##   the http:VE, https:VE and port<N>:VE backends (and checks codepad port
+##   eligibility against the target). A target that itself hands its web
 ##   traffic on is refused: haproxy.js follows one step only.
 ##
 

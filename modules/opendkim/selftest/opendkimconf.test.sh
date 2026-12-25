@@ -16,6 +16,8 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 # shellcheck source=modules/opendkim/libs/opendkimlib.sh
 source "$SC_INSTALL_DIR/modules/opendkim/libs/opendkimlib.sh"
+# shellcheck source=modules/opendkim/libs/rebuildlib.sh
+source "$SC_INSTALL_DIR/modules/opendkim/libs/rebuildlib.sh"
 command -v postconf > /dev/null || { echo 'FAIL postconf (postfix) is required'; exit 1; }
 
 failed=0
@@ -42,6 +44,9 @@ expect_grep() { # name pattern file
 
 printf '#!/bin/sh\necho "opendkim: OpenDKIM Filter v2.11.0"\necho "\tCompiled with OpenSSL"\necho "\tActive code options:"\necho "\t\tUSE_LUA"\n' > "$tmp/opendkim-lua"
 printf '#!/bin/sh\necho "opendkim: OpenDKIM Filter v2.11.0"\necho "\tActive code options:"\necho "\t\tQUERY_CACHE"\n' > "$tmp/opendkim-nolua"
+## Fedora's Lua build: aborts at config load (-n) once a SetupPolicyScript is set
+printf '#!/bin/sh\n[ "$1" = -n ] && kill -ABRT $$\necho "opendkim: OpenDKIM Filter v2.11.0"\necho "\tActive code options:"\necho "\t\tUSE_LUA"\n' > "$tmp/opendkim-luabroken"
+chmod +x "$tmp/opendkim-luabroken"
 chmod +x "$tmp/opendkim-lua" "$tmp/opendkim-nolua"
 lua() { SC_OPENDKIM_BIN="$tmp/opendkim-lua"; }
 nolua() { SC_OPENDKIM_BIN="$tmp/opendkim-nolua"; }
@@ -184,6 +189,10 @@ expect 'InternalHosts loopback file' /var/opendkim/InternalHosts "$(key Internal
 expect 'milter_default_action untouched' accept "$(pce -h milter_default_action)"
 row S2; pce -e 'smtpd_sasl_auth_enable = yes'; twice; case_is A
 row S3; smtps; twice; case_is A
+expect 'no Lua abort err on a working build' '' "$(grep -l 'aborts on the Lua policy' "$tmp/errors")"
+SC_OPENDKIM_BIN="$tmp/opendkim-luabroken"
+row S3b; twice; case_is A; expect_grep 'err: the build aborts on Lua' 'aborts on the Lua policy script' "$tmp/errors"
+lua
 
 ## no Lua (case D, decision 013)
 nolua

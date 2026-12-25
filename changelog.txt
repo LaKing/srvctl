@@ -8,6 +8,58 @@ notable operational changes are listed here.
 Unreleased (v4, in progress on top of 4.0.0.8)
 ----------------------------------------------
 
+Postfix/dovecot of each container get the container's own certificate (2026-12-08)
+  * Containers served the self-signed postfix.pem / dovecot.pem from rootfs
+    build time (e.g. mail.m1r0.de: CN=r2.d250.hu, expired 2025-01-10; 38 of
+    110 containers on r2) although the host held a valid certificate.
+  * New: modules/postfix/mailcert.js, one Node pass from the postfix
+    regenerate hook, on by default. A running container C receives
+    cert/wildcard/<C>.pem or cert/<C>.pem from the datastore at the postfix
+    and dovecot default paths, only if it is valid, not self-signed, chained,
+    key-matching, its SANs are DNS names at or below C (one equal to C) and
+    none covers another container or a datastore host.
+  * A tenant's own file is kept: only a self-signed or expired file, or one
+    byte-identical to an earlier delivery (sha256 in
+    /var/srvctl3/mailcert/<C>.json), is replaced. postfix/dovecot are
+    reloaded only when bytes changed.
+  * pkilib.js: the no-follow walk also reaches etc/pki/dovecot; deliverPair
+    writes key (0600) then certificate. Selftest:
+    modules/postfix/selftest/mailcert.test.sh.
+
+OpenDKIM: rebuild-opendkim, Fedora's opendkim aborted on the Lua policy (2026-11-24)
+  * Since the Lua signing policy went live (2026-11-16) opendkim crashed at
+    config load on every Lua host (r2 fc40/Lua 5.4, bp and p2 fc45/Lua 5.5),
+    so all outgoing mail was unsigned and Gmail rejected tenant mail whose SPF
+    does not list the host (550 5.7.26, e.g. printmagus.com).
+  * Cause: Fedora's Lua 5.3 patch keeps a lua_pop after lua_setglobal in the
+    four Lua hooks of opendkim-lua.c; on Lua >= 5.4 it pops below the stack
+    base and lua_settop aborts. The script content does not matter.
+  * New: sc rebuild-opendkim [force] (root) builds opendkim from the host's
+    own source rpm with conf/opendkim-lua54-setglobal-pop.patch (Release
+    *.srvctl1), checks the config and restarts opendkim (libs/rebuildlib.sh).
+  * regenerate (lua mode) logs an err when the installed opendkim cannot
+    load a Lua script, naming the command.
+
+Containers may use Android binder devices (2026-11-24)
+  * modules/containers/libs/systemlib.sh: the srvctl-nspawn unit allows
+    char-binder and char-rust_binder (rwm), which Android apps in a container
+    need. It applies to every container; update-install writes the unit.
+
+HAProxy web_ve covers all proxied ports (2026-11-23)
+  * modules/haproxy/haproxy.js: get_backends_for_port now routes port<N>:VE
+    servers (8080, 8443, codepad 9000-9002, 9200) to web_ve(c), and both
+    get_frontend_port and get_backends_for_port evaluate codepad_port_allowed
+    against web_ve(c) so frontend ACLs and backends stay in sync.
+  * Updated set-ve-web-ve help, documentation/documentation.md, and
+    modules/haproxy/selftest/webve.test.mjs.
+
+vnc-desktop and install-crossover work again (2026-11-22)
+  * vnc-desktop: passwordless kiosk on port 5900 by default, checked with an
+    RFB probe at the end. GNOME is refused (exit 22): it has no X11 session.
+    An existing /home/x/autostart.sh with an exec line is kept.
+  * install-crossover: stops at a failed package, needs user x, can run again,
+    and restarts vncserver.
+
 OpenDKIM: sign outbound mail only for domains the sender is entitled to (2026-11-15)
   * Security: the gateway trusted all of 10.0.0.0/8 and signed '*@<domain>' for
     every cluster domain, so any container (and any SMTP AUTH user) got a valid

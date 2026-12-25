@@ -540,21 +540,17 @@ polishing, e.g. the networkd exit-0 and ssh 'run > unit' items). When
 - `modules/usersonhost/user.js:53` — throws (uncaught TypeError, exit 1 instead of the 111
 - `modules/usersonhost/user.js:55` — values are written unquoted, so a value containing spaces
 
-## usersonve (14)
+## usersonve (10)
 
 - `modules/usersonve/commands/add-user.sh:13` — unlike its siblings this command has no dispatcher guard and no
 - `modules/usersonve/commands/add-user.sh:22` — the regex is unanchored — any input containing one valid run
 - `modules/usersonve/commands/add-user.sh:40` — if adduser failed above, getent finds nothing and $home stays
 - `modules/usersonve/commands/add-user.sh:57` — passwd failures are invisible (stdout and stderr discarded);
-- `modules/usersonve/commands/install-crossover.sh:31` — ln -s without -f — re-runs warn "File exists" and cannot update
-- `modules/usersonve/commands/install-crossover.sh:47` — unquoted heredoc delimiter — the "$@" inside the generated
 - `modules/usersonve/commands/install-qlcplus.sh:24` — release hardcoded to Fedora_38 — stale on newer container
 - `modules/usersonve/commands/install-qlcplus.sh:47` — "[[ /home/x/autostart.sh ]]" is a non-empty-string test
 - `modules/usersonve/commands/install-qlcplus.sh:66` — created as root with no chown — QLC+ runs as user x and cannot
 - `modules/usersonve/commands/install-qlcplus.sh:71` — iterating over ls output breaks on filenames with spaces and
-- `modules/usersonve/commands/vnc-desktop.sh:58` — unimplemented branch exits 0 — requesting gnome silently
-- `modules/usersonve/commands/vnc-desktop.sh:78` — securitytypes=none (in .vnc/config below) plus this permanently
-- `modules/usersonve/commands/vnc-desktop.sh:114` — the generated defaults are immediately thrown away by the
+- `modules/usersonve/commands/vnc-desktop.sh:98` — securitytypes=none (in .vnc/config below) plus this permanently
 - `modules/usersonve/hooks/update-install-host.sh:9` — misnamed (-host, but VE-side only), and a full dnf update as a
 
 ## ve (6)

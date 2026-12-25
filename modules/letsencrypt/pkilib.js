@@ -6,7 +6,8 @@
  *
  * Container /etc/pki/tls writes for letsencrypt_deploy, the wildcard deploy
  * in acmerun.js (deployRootfs) and the legacy sweep that letsencrypt.js runs
- * over every container rootfs. Kept free of
+ * over every container rootfs, and the /etc/pki/{tls,dovecot} mail
+ * certificate pairs of modules/postfix/mailcert.js (deliverPair). Kept free of
  * datastore and environment access so modules/letsencrypt/selftest/
  * pki.test.sh can drive it against a fixture root.
  *
@@ -17,8 +18,8 @@
  * them and narrows a wide localhost.key.
  *
  * Everything below <srv>/<C>/rootfs is controlled by the container root, so
- * nothing here resolves a path through it. Each directory (etc, pki, tls,
- * private, certs) is opened by fd from its parent's fd with O_NOFOLLOW, and
+ * nothing here resolves a path through it. Each directory (etc, pki,
+ * tls or dovecot, private, certs) is opened by fd from its parent's fd with O_NOFOLLOW, and
  * files are reached as /proc/self/fd/<dir fd>/<name> — Node has no openat;
  * that is its equivalent. A directory renamed or replaced by a symlink after
  * it was opened therefore cannot redirect a read, write, chown or chmod
@@ -87,31 +88,44 @@ function writeFile(file, data, mode, owner) {
     }
 }
 
-// Open <srvRoot>/<name>/rootfs/etc/pki/tls/{private,certs} component by
-// component. Returns null when the container has no such tree (ENOENT),
-// throws ELOOP/ENOTDIR when a component is a symlink or not a directory.
+// Open <srvRoot>/<name>/rootfs/etc/pki/<tree>/{private,certs} component by
+// component; tree is "tls" (default) or "dovecot". With service set, the
+// container must also have a directory etc/<service> (its package is
+// installed), checked through the etc fd. Returns null when the container
+// has no such tree (ENOENT), throws ELOOP/ENOTDIR when a component is a
+// symlink or not a directory. Nothing is ever created. pki.owner is the
+// owner of the rootfs directory — the uid base systemd-nspawn maps to the
+// container's root — or null when that is host root (no uid shift).
 // The caller must close() the result.
-function openPki(srvRoot, name) {
+function openPki(srvRoot, name, tree, service) {
+    tree = tree || "tls";
     if (!name || name.indexOf("/") >= 0 || name === "." || name === "..") return null;
+    if (tree !== "tls" && tree !== "dovecot") return null;
     var fds = [];
     function step(parent, comp) {
         var fd = fs.openSync(parent === null ? comp : at(parent, comp), DIR);
         fds.push(fd);
         return fd;
     }
-    var fd;
+    var fd, owner;
+    var dir = path.join(srvRoot, name, "rootfs/etc/pki", tree);
     try {
         // host side: anything that is not a <srv>/<C>/rootfs directory is not a container
         fd = step(null, path.join(srvRoot, name, "rootfs"));
+        owner = dirOwner(fd);
     } catch (error) {
+        fds.forEach(function (f) {
+            fs.closeSync(f);
+        });
         return null;
     }
     try {
-        ["etc", "pki", "tls"].forEach(function (comp) {
+        fd = step(fd, "etc");
+        if (service && !fs.lstatSync(at(fd, service)).isDirectory()) throw failure("ENOENT", service);
+        ["pki", tree].forEach(function (comp) {
             fd = step(fd, comp);
         });
-        var tls = path.join(srvRoot, name, "rootfs/etc/pki/tls");
-        var pki = { path: tls, private: step(fd, "private"), certs: step(fd, "certs") };
+        var pki = { path: dir, owner: owner, private: step(fd, "private"), certs: step(fd, "certs") };
         pki.close = function () {
             fds.forEach(function (f) {
                 fs.closeSync(f);
@@ -123,7 +137,7 @@ function openPki(srvRoot, name) {
             fs.closeSync(f);
         });
         if (error.code === "ENOENT") return null;
-        error.file = path.join(srvRoot, name, "rootfs/etc/pki/tls");
+        error.file = dir;
         throw error;
     }
 }
@@ -221,6 +235,80 @@ function deployContainer(srvRoot, domain, privkey, fullchain) {
     }
 }
 
+// Deliver one key/certificate pair into a container's pki tree:
+// target = { tree: "tls"|"dovecot", service, key: <name in private/>,
+// cert: <name in certs/> }. decide({ key, cert }) gets the current texts
+// (null when absent) and returns { key, cert } — the bytes to write, null
+// for a file to leave as it is — or null to leave the pair alone. Never
+// throws. Returns { state: "absent" (no tree or service) | "kept" |
+// "written" | "error", written: [files], errors: [{ file, error }] }. The
+// key goes first, 0600, owned by the container's mapped root; if it fails
+// the certificate (0644) is not touched.
+function deliverPair(srvRoot, name, target, decide) {
+    var result = { state: "absent", written: [], errors: [] };
+    function fail(file, error) {
+        result.state = "error";
+        result.errors.push({ file: error.file || file, error: error.code || error.message });
+    }
+    var pki;
+    try {
+        pki = openPki(srvRoot, name, target.tree, target.service);
+    } catch (error) {
+        fail(path.join(srvRoot, name), error);
+        return result;
+    }
+    if (!pki) return result;
+    try {
+        var files = { key: ["private", target.key], cert: ["certs", target.cert] };
+        var current = {};
+        try {
+            Object.keys(files).forEach(function (k) {
+                var file = path.join(pki.path, files[k][0], files[k][1]);
+                try {
+                    var fd = openRegular(at(pki[files[k][0]], files[k][1]), C.O_RDONLY);
+                    try {
+                        current[k] = fs.readFileSync(fd, "utf8");
+                    } finally {
+                        fs.closeSync(fd);
+                    }
+                } catch (error) {
+                    if (error.code !== "ENOENT") {
+                        error.file = file;
+                        throw error;
+                    }
+                    current[k] = null;
+                }
+            });
+        } catch (error) {
+            fail(null, error);
+            return result;
+        }
+        var want = decide(current);
+        result.state = "kept";
+        if (!want) return result;
+        var steps = [["key", 0o600], ["cert", 0o644]];
+        for (var i = 0; i < steps.length; i++) {
+            var k = steps[i][0], dir = files[k][0], file = path.join(pki.path, dir, files[k][1]);
+            if (want[k] === null || want[k] === undefined) continue;
+            try {
+                writeFile(at(pki[dir], files[k][1]), want[k], steps[i][1], pki.owner);
+                checkBound(pki, dir);
+                result.written.push(file);
+            } catch (error) {
+                fail(file, error);
+                return result;
+            }
+        }
+        if (result.written.length) result.state = "written";
+        return result;
+    } catch (error) {
+        fail(path.join(srvRoot, name), error);
+        return result;
+    } finally {
+        pki.close();
+    }
+}
+
 // Strip private keys from certs/<name>.pem and certs/localhost.pem — only
 // those two: postfix.pem, sendmail.pem etc. are legitimate — and narrow a
 // wide private/localhost.key to 0600. Writes nothing on a clean container.
@@ -301,4 +389,4 @@ function sweepContainers(srvRoot) {
     return changes;
 }
 
-module.exports = { writeFile, readContainerFile, deployContainer, sweepContainers };
+module.exports = { writeFile, readContainerFile, deployContainer, deliverPair, sweepContainers };

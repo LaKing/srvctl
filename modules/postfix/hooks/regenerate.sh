@@ -7,7 +7,8 @@
 ##   container-creating commands (add-ve, add-ve-user, add-network-ve,
 ##   add-codepad). Rewrites /etc/postfix/relaydomains from the datastore
 ##   and postmaps it (libs/postfixlib.sh), updates the postfix of mail_ve
-##   targets (libs/mailvelib.sh), removes DKIM signing from the amavis
+##   targets (libs/mailvelib.sh), delivers each running container's own
+##   certificate to its postfix and dovecot (mailcert.js), removes DKIM signing from the amavis
 ##   reinjection and SMTP AUTH without a backend, orders amavisd after
 ##   network-online.target (libs/postfixlib.sh), then restarts the host
 ##   postfix.service (libs/systemdlib.sh).
@@ -34,6 +35,12 @@ if command -v install_service_hostcertificate > /dev/null 2>&1 && [[ -d /etc/pos
 then
     install_service_hostcertificate /etc/postfix
 fi
+
+## Each running container's own certificate to its postfix and dovecot
+## (mailcert.js, one Node pass; reloads only what changed). haproxy's
+## regenerate hook, earlier in module order, has run regenerate_certificates.
+## Problems are reported, never fatal to regenerate.
+/bin/node "$SC_INSTALL_DIR/modules/postfix/mailcert.js" || ntc "mail certificates: see the errors above; the next regenerate retries"
 
 ## No DKIM signing on the amavis reinjection (libs/postfixlib.sh). Before the
 ## restart below, which loads the changed master.cf.
