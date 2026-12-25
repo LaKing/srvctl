@@ -8,6 +8,12 @@ notable operational changes are listed here.
 Unreleased (v4, in progress on top of 4.0.0.8)
 ----------------------------------------------
 
+OpenDKIM: rebuild-opendkim also fixes Lua 5.5 hosts (2026-12-25)
+  * On fc45 (bp, p2) the rebuilt opendkim still aborted: lua_dump of Lua 5.5
+    ends with an empty write (NULL, 0) and dkimf_lua_writer asserts on it.
+    conf/opendkim-lua54-setglobal-pop.patch now returns before the assert.
+  * The Release is *.srvctl2, so dnf replaces a srvctl1 build.
+
 Postfix/dovecot of each container get the container's own certificate (2026-12-08)
   * Containers served the self-signed postfix.pem / dovecot.pem from rootfs
     build time (e.g. mail.m1r0.de: CN=r2.d250.hu, expired 2025-01-10; 38 of

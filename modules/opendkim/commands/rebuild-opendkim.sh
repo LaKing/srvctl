@@ -5,7 +5,7 @@
 ## &en Fedora's opendkim aborts at config load whenever a SetupPolicyScript is set (Lua 5.4+),
 ## &en so with the srvctl signing policy opendkim does not run and mail goes out unsigned.
 ## &en This command builds opendkim from this host's own Fedora source rpm with
-## &en modules/opendkim/conf/opendkim-lua54-setglobal-pop.patch, installs it (Release *.srvctl1),
+## &en modules/opendkim/conf/opendkim-lua54-setglobal-pop.patch, installs it (Release *.srvctl2),
 ## &en checks the config and restarts opendkim. Build dependencies stay installed.
 ## &en Nothing is done when the installed opendkim already loads Lua scripts; 'force' rebuilds anyway.
 ## &en Run it again after a Fedora opendkim update or a host upgrade.

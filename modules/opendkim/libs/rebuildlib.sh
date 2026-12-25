@@ -13,10 +13,13 @@
 ##   at config load, whatever the script says. Upstream 'develop' moved the pop
 ##   into the '#else' branch; conf/opendkim-lua54-setglobal-pop.patch does the
 ##   same for the four hooks. Seen on fc40 (Lua 5.4) and fc45 (Lua 5.5).
+##   Lua 5.5 has a second fault: its lua_dump ends with an empty write (NULL, 0),
+##   which dkimf_lua_writer asserts against. The patch returns before the assert.
 ##
 ##   The package is built on the host from its own Fedora source rpm, so the
-##   result matches the host's release; the Release gets '.srvctl1', which
-##   sorts above Fedora's same build. A later Fedora update with a higher
+##   result matches the host's release; the Release gets '.srvctl2', which
+##   sorts above Fedora's same build. Raise the number whenever
+##   the patch changes, or dnf keeps the installed build. A later Fedora update with a higher
 ##   Release replaces it: opendkim_lua_probe tells whether that one is fixed.
 ##
 
@@ -45,9 +48,9 @@ function opendkim_patch_spec {
     grep -q '^%autosetup' "$spec" || { err "opendkim.spec has no %autosetup: the patch would not be applied"; return 1; }
     awk -v p="Patch90: $name" '{ l[NR] = $0; if ($0 ~ /^Patch[0-9]*:/) last = NR }
         END { for (i = 1; i <= NR; i++) { print l[i]; if (i == last) print p } }' "$spec" > "$spec.new" && mv "$spec.new" "$spec"
-    sed -i -E 's/^(Release:[[:space:]]*.*%\{\?dist\})[[:space:]]*$/\1.srvctl1/' "$spec"
+    sed -i -E 's/^(Release:[[:space:]]*.*%\{\?dist\})[[:space:]]*$/\1.srvctl2/' "$spec"
     grep -q "^Patch90: $name\$" "$spec" || { err "could not add Patch90 to opendkim.spec"; return 1; }
-    grep -q '^Release:.*%{?dist}\.srvctl1$' "$spec" || { err "could not mark the Release in opendkim.spec"; return 1; }
+    grep -q '^Release:.*%{?dist}\.srvctl2$' "$spec" || { err "could not mark the Release in opendkim.spec"; return 1; }
 }
 
 ## rebuild_opendkim: download, patch, build and install; then restart opendkim

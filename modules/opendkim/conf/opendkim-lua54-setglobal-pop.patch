@@ -2,7 +2,18 @@ diff --git a/opendkim/opendkim-lua.c b/opendkim/opendkim-lua.c
 index 31901c9..7f25a42 100644
 --- a/opendkim/opendkim-lua.c
 +++ b/opendkim/opendkim-lua.c
-@@ -494,8 +494,8 @@ dkimf_lua_setup_hook(void *ctx, const char *script, size_t scriptlen,
+@@ -228,6 +228,10 @@
+ dkimf_lua_writer(lua_State *l, const void *buf, size_t sz, void *data)
+ {
+ 	struct dkimf_lua_io *io;
++
++	/* Lua 5.5 ends a dump with an empty write (NULL, 0) */
++	if (sz == 0)
++		return 0;
+ 
+ 	assert(l != NULL);
+ 	assert(buf != NULL);
+@@ -494,8 +498,8 @@ dkimf_lua_setup_hook(void *ctx, const char *script, size_t scriptlen,
  	lua_setglobal(l, "odkim");
  # else /* LUA_VERSION_NUM >= 502 */
  	luaL_register(l, "odkim", dkimf_lua_lib_setup);
@@ -12,7 +23,7 @@ index 31901c9..7f25a42 100644
  
  	/*
  	**  Register constants.
-@@ -657,8 +657,8 @@ dkimf_lua_screen_hook(void *ctx, const char *script, size_t scriptlen,
+@@ -657,8 +661,8 @@ dkimf_lua_screen_hook(void *ctx, const char *script, size_t scriptlen,
  	lua_setglobal(l, "odkim");
  # else /* LUA_VERSION_NUM >= 502 */
  	luaL_register(l, "odkim", dkimf_lua_lib_screen);
@@ -22,7 +33,7 @@ index 31901c9..7f25a42 100644
  
  	/*
  	**  Register constants.
-@@ -810,8 +810,8 @@ dkimf_lua_stats_hook(void *ctx, const char *script, size_t scriptlen,
+@@ -810,8 +814,8 @@ dkimf_lua_stats_hook(void *ctx, const char *script, size_t scriptlen,
  	lua_setglobal(l, "odkim");
  # else /* LUA_VERSION_NUM >= 502 */
  	luaL_register(l, "odkim", dkimf_lua_lib_stats);
@@ -32,7 +43,7 @@ index 31901c9..7f25a42 100644
  
  	/*
  	**  Register constants.
-@@ -1055,8 +1055,8 @@ dkimf_lua_final_hook(void *ctx, const char *script, size_t scriptlen,
+@@ -1055,8 +1059,8 @@ dkimf_lua_final_hook(void *ctx, const char *script, size_t scriptlen,
  	lua_setglobal(l, "odkim");
  # else /* LUA_VERSION_NUM >= 502 */
  	luaL_register(l, "odkim", dkimf_lua_lib_final);
